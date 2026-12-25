@@ -1,0 +1,329 @@
+import math, subprocess, sys, os, json, random, re
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+# Generic vertical short (1080x1920) generator. Mascot = บ่าวอ้น. Usage:
+#   short_kit.py <spec.json> timing|render|mux|still <t>
+# spec: {"slug","look","lines":[{"t":text,"s":scene,"c":caption}]}; voice mp3 at B/<slug>/voice.mp3
+W,H,FPS=1080,1920,30
+F="/usr/share/fonts/opentype/tlwg/Loma-Bold.otf"
+_fc={}
+def font(s):
+    s=max(8,int(s))
+    if s not in _fc: _fc[s]=ImageFont.truetype(F,s,layout_engine=ImageFont.Layout.RAQM)
+    return _fc[s]
+B="/home/claude/build_k"
+BLK=(20,16,28); WHITE=(255,255,255); YEL=(255,214,0); RED=(232,50,60); SKIN=(255,214,170)
+LOOKS={
+ "pastel":dict(bg=((255,205,230),(180,222,255)),pat="clouds",fill=WHITE,stroke=(110,70,160),acc=(255,120,170),acc2=(120,210,190),fx="shadow",bar=(255,120,170)),
+ "papercut":dict(bg=((50,160,140),(250,215,130)),pat="waves",fill=(255,248,225),stroke=(20,90,80),acc=(240,110,70),acc2=(40,120,110),fx="shadow",bar=(240,110,70)),
+ "sticker":dict(bg=((255,243,170),(255,214,120)),pat="doodle",fill=BLK,stroke=WHITE,acc=(255,90,120),acc2=(60,160,250),fx="outline",bar=(255,90,120)),
+ "anime":dict(bg=((235,50,140),(40,200,210)),pat="rays",fill=WHITE,stroke=(120,20,90),acc=(255,230,80),acc2=(255,255,255),fx="none",bar=(255,230,80)),
+ "comic":dict(bg=((255,225,60),(255,170,40)),pat="halftone",fill=WHITE,stroke=BLK,acc=(230,40,50),acc2=(40,120,230),fx="outline_blk",bar=(230,40,50)),
+ "neon":dict(bg=((14,10,40),(50,10,70)),pat="grid",fill=(120,255,250),stroke=(255,40,160),acc=(255,60,170),acc2=(80,255,240),fx="glow",bar=(80,255,240)),
+ "retro":dict(bg=((240,190,60),(215,80,50)),pat="retro",fill=(255,244,214),stroke=(110,25,20),acc=(30,130,140),acc2=(255,244,214),fx="shadow",bar=(30,130,140)),
+}
+# ---------- helpers
+def tw(d,s,f): return d.textlength(s,font=f)
+def text_c(d,cx,y,s,size,fill=WHITE,stroke=8,sc=BLK,maxw=980):
+    f=font(size)
+    while tw(d,s,f)>maxw and size>24: size-=3; f=font(size)
+    w=tw(d,s,f); d.text((cx-w/2,y),s,font=f,fill=fill,stroke_width=stroke,stroke_fill=sc)
+def pop(t,start=0.0,dur=0.3):
+    u=(t-start)/dur
+    if u<=0: return 0
+    if u>=1: return 1
+    return u+0.35*math.sin(u*math.pi)
+def spr(w,h,fn):
+    S=2; im=Image.new("RGBA",(w*S,h*S)); d=ImageDraw.Draw(im)
+    fn(d,lambda *v:[x*S for x in v],S); return im.resize((w,h),Image.LANCZOS)
+def sclim(im,f): return im.resize((max(1,int(im.width*f)),max(1,int(im.height*f))),Image.LANCZOS)
+def rot(im,a): return im.rotate(a,resample=Image.BICUBIC,expand=True)
+# ---------- icons (400x400)
+def o(S,w=5): return dict(outline=BLK,width=w*S)
+def _cup(d,s,S):
+    d.polygon(s(110,130,290,130,265,360,135,360),fill=(205,238,255),outline=BLK); d.polygon(s(122,200,278,200,262,352,138,352),fill=(250,170,40))
+    d.line(s(110,130,290,130,265,360,135,360,110,130),fill=BLK,width=5*S); d.line(s(235,30,205,270),fill=(235,50,60),width=18*S); d.line(s(230,50,222,110),fill=WHITE,width=10*S)
+def _jar(d,s,S):
+    d.ellipse(s(90,120,310,380),fill=(205,140,70),**o(S)); d.rectangle(s(150,70,250,140),fill=(205,140,70),**o(S)); d.ellipse(s(135,50,265,100),fill=WHITE,**o(S))
+    d.arc(s(130,200,270,320),20,160,fill=(130,80,30),width=8*S)
+def _grass(d,s,S):
+    for x,h,l in [(150,60,-30),(200,20,0),(250,60,30),(110,110,-50),(290,110,50)]:
+        d.polygon(s(x,380,x+l*0.6-12,h+60,x+l,h,x+l*0.6+12,h+60,x+14,380),fill=(90,190,70),outline=BLK)
+def _pencil(d,s,S):
+    d.rectangle(s(160,70,240,300),fill=(250,205,40),**o(S)); d.polygon(s(160,300,240,300,200,375),fill=(235,195,140),outline=BLK); d.polygon(s(188,345,212,345,200,375),fill=BLK)
+    d.rectangle(s(160,40,240,80),fill=(120,130,150),**o(S)); d.rectangle(s(160,10,240,45),fill=(250,140,170),**o(S)); d.line(s(200,70,200,300),fill=(200,160,20),width=4*S)
+def _pstraw(d,s,S):
+    for k in range(9):
+        a=(90+k*30,40+k*38); b=(a[0]+30,a[1]+38); c=(235,50,60) if k%2==0 else WHITE
+        d.polygon(s(a[0]-16,a[1],a[0]+16,a[1],b[0]+16,b[1],b[0]-16,b[1]),fill=c,outline=BLK)
+def _umb(d,s,S,col=(235,60,90)):
+    d.chord(s(20,50,380,330),180,360,fill=col,outline=BLK,width=5*S)
+    for x in (110,200,290): d.line(s(200,50,x,190),fill=BLK,width=3*S)
+    d.line(s(200,190,200,330),fill=BLK,width=9*S); d.arc(s(200,300,250,370),0,180,fill=BLK,width=9*S)
+def _sun(d,s,S):
+    for k in range(12):
+        a=k*math.pi/6; d.line(s(200+110*math.cos(a),200+110*math.sin(a),200+180*math.cos(a),200+180*math.sin(a)),fill=(255,180,20),width=14*S)
+    d.ellipse(s(90,90,310,310),fill=(255,214,40),**o(S))
+def _drop(d,s,S):
+    for x,y in [(110,80),(250,60),(180,200),(300,230),(90,250)]:
+        d.polygon(s(x,y,x+22,y+50,x-22,y+50),fill=(90,170,255),outline=BLK); d.ellipse(s(x-22,y+30,x+22,y+74),fill=(90,170,255),outline=BLK,width=3*S)
+def _elev(d,s,S):
+    d.rectangle(s(80,10,320,390),outline=BLK,width=7*S); d.line(s(200,10,200,140),fill=BLK,width=8*S)
+    d.rectangle(s(120,140,280,330),fill=(185,195,210),**o(S)); d.line(s(200,140,200,330),fill=BLK,width=4*S); d.ellipse(s(180,100,220,140),fill=(250,205,40),**o(S))
+def _scissors(d,s,S):
+    d.line(s(120,320,280,60),fill=(170,175,190),width=18*S); d.line(s(280,320,120,60),fill=(140,145,160),width=18*S)
+    d.ellipse(s(70,300,160,390),outline=(230,60,60),width=14*S); d.ellipse(s(240,300,330,390),outline=(230,60,60),width=14*S)
+def _bean(d,s,S):
+    d.ellipse(s(80,110,320,300),fill=(120,70,40),**o(S)); d.arc(s(110,140,290,280),200,340,fill=(80,40,20),width=7*S)
+    d.ellipse(s(150,60,250,150),fill=(120,70,40),**o(S))
+def _bar(d,s,S):
+    d.rectangle(s(110,60,290,350),fill=(110,60,35),**o(S))
+    for r in range(4):
+        for c in range(2): d.rectangle(s(125+c*80,75+r*68,195+c*80,125+r*68),fill=(140,80,45),outline=(80,40,20),width=3*S)
+    d.polygon(s(110,300,290,300,290,350,110,350),fill=(225,225,235),outline=BLK)
+def _mug(d,s,S):
+    d.rectangle(s(90,150,270,340),fill=WHITE,**o(S)); d.arc(s(230,190,340,300),270,90,fill=BLK,width=10*S); d.ellipse(s(90,130,270,180),fill=(80,45,25),**o(S))
+    for x in (140,190,240): d.arc(s(x-20,30,x+20,110),90,270,fill=(220,220,230),width=8*S)
+def _goat(d,s,S):
+    for x in (120,170,240,290): d.line(s(x,270,x,370),fill=BLK,width=12*S)
+    d.ellipse(s(80,170,320,300),fill=WHITE,**o(S)); d.ellipse(s(250,100,350,200),fill=WHITE,**o(S)); d.polygon(s(300,110,340,40,330,120),fill=(200,180,120),outline=BLK)
+    d.ellipse(s(300,130,318,148),fill=BLK); d.polygon(s(330,170,360,190,330,205),fill=(230,200,190),outline=BLK); d.line(s(80,200,40,170),fill=BLK,width=8*S)
+def _cherry(d,s,S):
+    d.line(s(200,40,150,250),fill=(60,130,50),width=8*S); d.line(s(200,40,260,230),fill=(60,130,50),width=8*S); d.ellipse(s(210,40,300,90),fill=(80,180,70),**o(S))
+    d.ellipse(s(90,240,210,360),fill=(220,30,50),**o(S)); d.ellipse(s(200,220,320,340),fill=(220,30,50),**o(S)); d.ellipse(s(115,265,140,295),fill=WHITE)
+def _cone(d,s,S):
+    d.polygon(s(120,210,280,210,200,390),fill=(225,175,95),outline=BLK)
+    for k in range(4): d.line(s(130+k*30,214,200-20+k*13,370),fill=(170,120,50),width=4*S); d.line(s(270-k*30,214,200+20-k*13,370),fill=(170,120,50),width=4*S)
+    d.ellipse(s(110,110,290,250),fill=(250,150,190),**o(S)); d.ellipse(s(130,40,270,160),fill=(255,250,235),**o(S)); d.ellipse(s(185,10,215,40),fill=(220,30,50),**o(S))
+def _waffle(d,s,S):
+    d.ellipse(s(40,40,360,360),fill=(225,175,95),**o(S))
+    for k in range(1,6): d.line(s(40+k*53,70,40+k*53,330),fill=(170,120,50),width=5*S); d.line(s(70,40+k*53,330,40+k*53),fill=(170,120,50),width=5*S)
+def _glasses(d,s,S):
+    d.ellipse(s(30,130,190,290),fill=(210,238,255),outline=BLK,width=10*S); d.ellipse(s(210,130,370,290),fill=(210,238,255),outline=BLK,width=10*S)
+    d.arc(s(170,150,230,210),200,340,fill=BLK,width=9*S); d.line(s(30,170,6,120),fill=BLK,width=9*S); d.line(s(370,170,394,120),fill=BLK,width=9*S); d.arc(s(50,150,110,200),200,260,fill=WHITE,width=8*S)
+def _book(d,s,S):
+    d.polygon(s(30,110,200,150,200,350,30,310),fill=(250,245,225),**o(S)); d.polygon(s(370,110,200,150,200,350,370,310),fill=(250,245,225),**o(S))
+    for k in range(5): d.line(s(60,150+k*30,170,180+k*30),fill=(140,140,150),width=5*S); d.line(s(340,150+k*30,230,180+k*30),fill=(140,140,150),width=5*S)
+def _rock(d,s,S):
+    d.polygon(s(60,300,90,160,190,90,300,130,350,250,290,340,140,350),fill=(70,72,82),**o(S)); d.polygon(s(120,170,190,120,230,160,150,200),fill=(110,114,128))
+def _clay(d,s,S):
+    d.ellipse(s(40,170,230,350),fill=(170,110,70),**o(S)); d.ellipse(s(160,130,360,340),fill=(170,110,70),**o(S)); d.ellipse(s(70,200,330,330),fill=(170,110,70)); d.arc(s(80,200,160,280),200,260,fill=(210,160,120),width=8*S)
+def _tower(d,s,S):
+    d.rectangle(s(120,40,280,390),fill=(120,150,200),**o(S))
+    for r in range(8):
+        for c in range(3): d.rectangle(s(140+c*48,64+r*42,170+c*48,92+r*42),fill=(255,236,120),outline=BLK,width=2*S)
+def _bulb(d,s,S):
+    d.ellipse(s(100,40,300,250),fill=(255,236,90),**o(S)); d.rectangle(s(155,245,245,330),fill=(150,150,160),**o(S)); d.polygon(s(170,330,230,330,200,370),fill=BLK)
+def _star(d,s,S):
+    pts=[]
+    for k in range(10):
+        a=math.radians(-90+k*36); r=170 if k%2==0 else 75; pts+=[200+r*math.cos(a),210+r*math.sin(a)]
+    d.polygon(s(*pts),fill=(255,214,40),outline=BLK)
+def _person(d,s,S,col=(70,100,200)):
+    d.ellipse(s(140,20,260,140),fill=SKIN,**o(S)); d.rounded_rectangle(s(120,145,280,290),radius=40*S,fill=col,**o(S))
+    d.rectangle(s(135,285,185,385),fill=(40,40,70)); d.rectangle(s(215,285,265,385),fill=(40,40,70)); d.ellipse(s(172,70,188,90),fill=BLK); d.ellipse(s(212,70,228,90),fill=BLK)
+def _crown(d,s,S):
+    d.polygon(s(70,300,50,120,140,210,200,90,260,210,350,120,330,300),fill=(255,205,40),**o(S))
+    for x in (50,200,350): d.ellipse(s(x-20,(100 if x==200 else 100)-10,x+20,(100 if x==200 else 100)+30),fill=RED,outline=BLK,width=3*S)
+def _host(d,s,S):
+    d.rounded_rectangle(s(90,250,310,390),radius=50*S,fill=(240,120,40),**o(S)); d.text(s(165,290),"อ้น",font=font(56*S),fill=WHITE)
+    d.ellipse(s(70,40,330,280),fill=SKIN,**o(S)); d.chord(s(64,20,336,190),180,360,fill=(30,110,200),outline=BLK,width=5*S); d.rectangle(s(220,100,380,130),fill=(30,110,200),**o(S))
+    for x in (150,250): d.ellipse(s(x-18,160,x+18,200),fill=BLK); d.ellipse(s(x-7,166,x+5,180),fill=WHITE)
+    d.arc(s(140,190,260,255),20,160,fill=BLK,width=7*S); d.ellipse(s(88,200,128,228),fill=(250,150,150)); d.ellipse(s(272,200,312,228),fill=(250,150,150))
+ICONS={"cup":_cup,"jar":_jar,"grass":_grass,"pencil":_pencil,"pstraw":_pstraw,"umb":_umb,"umb2":lambda d,s,S:_umb(d,s,S,(60,140,230)),"sun":_sun,"drop":_drop,"elev":_elev,"scissors":_scissors,"bean":_bean,"bar":_bar,"mug":_mug,"goat":_goat,"cherry":_cherry,"cone":_cone,"waffle":_waffle,"glasses":_glasses,"book":_book,"rock":_rock,"clay":_clay,"tower":_tower,"bulb":_bulb,"star":_star,"person":_person,"crown":_crown,"host":_host}
+_base={}
+def icon(name,look):
+    k=(name,look)
+    if k in _base: return _base[k]
+    im=spr(400,400,ICONS[name]); fx=LOOKS[look]["fx"]
+    if fx in("outline","outline_blk"):
+        a=im.split()[3]; big=a.filter(ImageFilter.MaxFilter(21)); L=Image.new("RGBA",(400,400),(255,255,255,0)); col=WHITE if fx=="outline" else BLK
+        L.paste(Image.new("RGBA",(400,400),col),(0,0),big); L.alpha_composite(im); im=L
+    elif fx=="shadow":
+        a=im.split()[3]; sh=Image.new("RGBA",(400,400),(0,0,0,0)); sh.paste(Image.new("RGBA",(400,400),(0,0,0,110)),(14,16),a); sh.alpha_composite(im); im=sh
+    elif fx=="glow":
+        g=im.filter(ImageFilter.GaussianBlur(14)); g2=Image.new("RGBA",(400,400),(0,0,0,0)); g2.alpha_composite(g); g2.alpha_composite(g); g2.alpha_composite(im); im=g2
+    _base[k]=im; return im
+def put(fr,im,cx,cy):
+    fr.alpha_composite(im,(int(cx-im.width/2),int(cy-im.height/2)))
+# ---------- backgrounds
+_bgc={}
+def grad(c1,c2):
+    im=Image.new("RGB",(W,H)); d=ImageDraw.Draw(im)
+    for y in range(H):
+        u=y/H; d.line([(0,y),(W,y)],fill=tuple(int(c1[k]*(1-u)+c2[k]*u) for k in range(3)))
+    return im.convert("RGBA")
+def background(look,t):
+    L=LOOKS[look]
+    if look not in _bgc:
+        im=grad(*L["bg"]); d=ImageDraw.Draw(im); rnd=random.Random(5); p=L["pat"]
+        if p in("halftone","retro","clouds"):
+            for y in range(0,H,26):
+                for x in range((y//26)%2*13,W,26): d.ellipse((x-4,y-4,x+4,y+4),fill=(0,0,0,34) if p!="clouds" else (255,255,255,60))
+        if p=="doodle":
+            for _ in range(60):
+                x,y=rnd.randint(0,W),rnd.randint(0,H); c=rnd.choice([(255,150,170,200),(120,190,250,200),(120,220,150,200)])
+                if rnd.random()<0.5: d.ellipse((x-14,y-14,x+14,y+14),outline=c,width=6)
+                else: d.line([(x+i*10,y+(8 if i%2 else -8)) for i in range(6)],fill=c,width=6)
+        if p=="waves":
+            cols=[(40,140,125),(50,160,140),(240,190,100),(245,150,90)]
+            for k,c in enumerate(cols):
+                pts=[(x,1050+k*170+40*math.sin(x/110+k)) for x in range(0,W+20,20)]+[(W,H),(0,H)]
+                d.polygon([(x+8,y+14) for x,y in pts],fill=(0,0,0,70)); d.polygon(pts,fill=c)
+        if p=="grid":
+            for x in range(-W,2*W,90): d.line((540+(x-540)*0.2,1100,x,H),fill=(255,60,170,150),width=3)
+            for k in range(14): y=1100+(k**1.6)*14; d.line((0,y,W,y),fill=(255,60,170,150),width=3)
+        if p=="retro":
+            d.rectangle((0,1500,W,1560),fill=(30,130,140)); d.rectangle((0,1560,W,1610),fill=(255,244,214))
+        _bgc[look]=im
+    fr=_bgc[look].copy(); d=ImageDraw.Draw(fr,"RGBA"); p=L["pat"]
+    if p in("rays","halftone","retro"):
+        n=18; al=40 if p=="rays" else 28
+        for k in range(n):
+            a=t*0.25+k*2*math.pi/n; a2=a+math.pi/n
+            d.polygon([(540,760),(540+2600*math.cos(a),760+2600*math.sin(a)),(540+2600*math.cos(a2),760+2600*math.sin(a2))],fill=(255,255,255,al))
+    if p=="clouds":
+        for k in range(5):
+            x=((k*330+t*40)%(W+500))-250; y=200+k*330%1500
+            for dx,dy,r in [(0,0,70),(70,-20,90),(150,0,70)]: d.ellipse((x+dx-r,y+dy-r*0.7,x+dx+r,y+dy+r*0.7),fill=(255,255,255,170))
+    if p=="grid":
+        for k in range(5): y=1100+((t*90+k*60)%300)**1.25*1.2; d.line((0,y,W,y),fill=(80,255,240,120),width=3)
+    if p=="rays" and int(t*10)%2==0:
+        rnd=random.Random(int(t*10))
+        for _ in range(26):
+            a=rnd.random()*2*math.pi; r1=rnd.randint(520,760); r2=r1+rnd.randint(200,520); d.line((540+r1*math.cos(a),760+r1*math.sin(a)*1.3,540+r2*math.cos(a),760+r2*math.sin(a)*1.3),fill=(255,255,255,90),width=rnd.randint(3,8))
+    return fr
+def sparkle(d,x,y,r,col):
+    d.polygon([(x,y-r),(x+r*0.28,y-r*0.28),(x+r,y),(x+r*0.28,y+r*0.28),(x,y+r),(x-r*0.28,y+r*0.28),(x-r,y),(x-r*0.28,y-r*0.28)],fill=col)
+def sparkles(d,t,L,cx=540,cy=900,rx=420,ry=380,n=7):
+    for k in range(n):
+        a=k*2.4+t*0.7; sparkle(d,cx+rx*math.cos(a),cy+ry*math.sin(a*1.3),18+9*math.sin(t*3+k),(L["acc"],WHITE,L["acc2"])[k%3])
+def bubble(fr,cx,cy,r,txt,size,L,sc=1):
+    if sc<=0: return
+    rr=int(r*sc); d=ImageDraw.Draw(fr); d.ellipse((cx-rr,cy-rr,cx+rr,cy+rr),fill=L["acc"],outline=WHITE,width=7)
+    f=font(max(10,size*sc)); w=tw(d,txt,f); d.text((cx-w/2,cy-size*sc*0.7),txt,font=f,fill=WHITE,stroke_width=4,stroke_fill=BLK)
+# ---------- scenes
+def scene(fr,d,kind,arg,lt,t,L,look):
+    cx=540
+    if kind=="hero":
+        names=arg.split("+"); n=len(names)
+        for i,nm in enumerate(names):
+            p=pop(lt,0.05+i*0.2);
+            if not p: continue
+            sz=(1.9 if n==1 else 1.15)*p; x=cx if n==1 else 300+i*480; tilt=6*math.sin(t*2+i)
+            im=rot(sclim(icon(nm,look),sz),tilt); put(fr,im,x,880+14*math.sin(t*3+i)-(0 if n==1 else 0))
+        sparkles(d,t,L)
+    elif kind=="pair":
+        a,b=arg.split(">"); put(fr,sclim(icon(a,look),1.35*pop(lt,0.05)+0.01),270,880+10*math.sin(t*3))
+        ar=pop(lt,0.5)
+        if ar: d.polygon([(500,860),(560,860),(560,820),(640,880),(560,940),(560,900),(500,900)],fill=L["acc"],outline=WHITE)
+        if pop(lt,0.9): put(fr,sclim(icon(b,look),1.35*pop(lt,0.9)),820,880+10*math.sin(t*3+1))
+    elif kind=="big":
+        p=pop(lt,0.0,0.4); text_c(d,cx,720,arg,int(300*max(0.05,p)),fill=L["fill"],stroke=14,sc=L["stroke"],maxw=980); sparkles(d,t,L)
+        put(fr,sclim(icon("host",look),0.9),cx,1330)
+    elif kind=="rewind":
+        r=260; d.ellipse((cx-r,860-r,cx+r,860+r),fill=WHITE,outline=BLK,width=12)
+        for k in range(12): a=k*math.pi/6; d.line((cx+r*0.85*math.cos(a),860+r*0.85*math.sin(a),cx+r*0.7*math.cos(a),860+r*0.7*math.sin(a)),fill=BLK,width=8)
+        a=-t*5; d.line((cx,860,cx+r*0.65*math.cos(a),860+r*0.65*math.sin(a)),fill=BLK,width=14); a2=-t*0.8*5/12; d.line((cx,860,cx+r*0.4*math.cos(a2),860+r*0.4*math.sin(a2)),fill=RED,width=16)
+        text_c(d,cx,1180,"ย้อนกลับไปก่อน…",84,fill=L["fill"],stroke=12,sc=L["stroke"])
+    elif kind=="host":
+        put(fr,sclim(icon("host",look),1.6),400,950+12*math.sin(t*3)); bubble(fr,800,620,190,arg or "สวัสดี!",86,L,pop(lt,0.25))
+    elif kind=="q":
+        bubble(fr,cx,860,330,"?",420,L,pop(lt,0.1)); sparkles(d,t,L)
+    elif kind=="row":
+        nm,n=arg.split("*"); n=int(n)
+        for i in range(n):
+            p=pop(lt,0.05+i*0.2)
+            if p: put(fr,sclim(icon(nm,look),0.8*p),150+i*(780/(max(1,n-1))),880+8*math.sin(t*4+i))
+    elif kind=="cta":
+        p=pop(lt,0.05); d.rounded_rectangle((100,620,980,1020),radius=80,fill=RED,outline=WHITE,width=12)
+        text_c(d,cx,670,"กดติดตาม",int(190*max(0.3,p)),fill=WHITE,stroke=10,sc=BLK); text_c(d,cx,900,"บ่าวอ้น อินดี้",96,fill=YEL,stroke=8,sc=BLK)
+        put(fr,sclim(icon("host",look),1.0),cx,1340+10*math.sin(t*4)); sparkles(d,t,L)
+    else: raise ValueError(kind)
+def caption(d,txt,lt,L):
+    if not txt: return
+    p=pop(lt,0.0,0.3); text_c(d,540,330-int(40*(1-min(p,1))),txt,92,fill=L["fill"],stroke=14,sc=L["stroke"],maxw=960)
+def subtitle(d,text,t,a,b,L):
+    chunks=text.split();
+    if not chunks: return
+    tot=sum(len(c) for c in chunks); span=max(0.3,b-a); cum=0; cur=0
+    for i,c in enumerate(chunks):
+        if t>=a+span*cum/tot: cur=i
+        cum+=len(c)
+    size=62; f=font(size); sp=tw(d,"  ",f)
+    def width(ws,f): return sum(tw(d,w,f) for w in ws)+sp*max(0,len(ws)-1)
+    best=None
+    for i in range(1,len(chunks)):
+        m=max(width(chunks[:i],f),width(chunks[i:],f))
+        if best is None or m<best[0]: best=(m,i)
+    lines=[(0,len(chunks))] if width(chunks,f)<=960 or len(chunks)==1 else [(0,best[1]),(best[1],len(chunks))]
+    while max(width(chunks[a2:b2],f) for a2,b2 in lines)>980 and size>46: size-=2; f=font(size); sp=tw(d,"  ",f)
+    lh=size*1.45; boxh=lh*len(lines)+30; y0=1560; bw=max(width(chunks[a2:b2],f) for a2,b2 in lines)
+    d.rounded_rectangle((540-bw/2-36,y0-12,540+bw/2+36,y0-12+boxh+12),radius=34,fill=(0,0,0,205))
+    for li,(a2,b2) in enumerate(lines):
+        x=540-width(chunks[a2:b2],f)/2; y=y0+li*lh
+        for i in range(a2,b2):
+            d.text((x,y),chunks[i],font=f,fill=YEL if i==cur else WHITE,stroke_width=3,stroke_fill=BLK); x+=tw(d,chunks[i],f)+sp
+# ---------- pipeline
+def load(spec_path):
+    S=json.load(open(spec_path)); S["dir"]=f"{B}/{S['slug']}"; os.makedirs(S["dir"],exist_ok=True); return S
+def strip_tags(s): return re.sub(r"\[[^\]]*\]\s*","",s).strip()
+def make_timing(S):
+    v=S["dir"]+"/voice.mp3"; wav=S["dir"]+"/voice.wav"
+    subprocess.run(["ffmpeg","-y","-loglevel","error","-i",v,"-ar","44100","-ac","1",wav],check=True)
+    dur=float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",wav]))
+    r=subprocess.run(["ffmpeg","-i",wav,"-af","silencedetect=noise=-32dB:d=0.17","-f","null","-"],capture_output=True,text=True).stderr
+    st=[float(x) for x in re.findall(r"silence_start: ([\d.]+)",r)]; en=[float(x) for x in re.findall(r"silence_end: ([\d.]+)",r)]
+    lead=en[0] if st and st[0]<0.05 and en else 0.0
+    gaps=[(a+b)/2 for a,b in zip(st,en) if lead+0.3<(a+b)/2<dur-0.3]
+    L=[strip_tags(x["t"]) for x in S["lines"]]; tot=sum(len(x) for x in L); cum=0; bounds=[lead]
+    for l in L[:-1]:
+        cum+=len(l); tgt=lead+cum/tot*(dur-lead); g=min(gaps,key=lambda x:abs(x-tgt)) if gaps else tgt
+        if abs(g-tgt)>1.6: g=tgt
+        if g<=bounds[-1]+0.35: g=max(tgt,bounds[-1]+0.35)
+        bounds.append(g)
+    bounds.append(dur)
+    T=[[round(bounds[k]+0.04,2),round(bounds[k+1]-0.03,2),L[k]] for k in range(len(L))]
+    json.dump({"T":T,"dur":dur},open(S["dir"]+"/timing.json","w"),ensure_ascii=False); print(S["slug"],"voice",round(dur,1),"s",len(gaps),"gaps")
+def frame(S,T,t):
+    look=S["look"]; L=LOOKS[look]; k=0
+    for i,(a,b,_) in enumerate(T):
+        if t>=a-0.12: k=i
+    a,b,txt=T[k]; ln=S["lines"][k]; lt=max(0,t-a+0.12)
+    fr=background(look,t); ov=Image.new("RGBA",(W,H)); d=ImageDraw.Draw(ov)
+    kind,_,arg=ln["s"].partition(":")
+    scene(ov,d,kind,arg,lt,t,L,look); caption(d,ln.get("c",""),lt,L)
+    # top progress bar + tag
+    d.rectangle((0,0,int(W*min(1,t/DURS[0])),14),fill=L["bar"])
+    f=font(40); tg="บ่าวอ้น อินดี้"; w=tw(d,tg,f); d.rounded_rectangle((36,40,36+w+44,112),radius=22,fill=L["acc"],outline=WHITE,width=4); d.text((58,48),tg,font=f,fill=WHITE)
+    subtitle(d,txt,t,a,b,L)
+    fr.alpha_composite(ov); return fr.convert("RGB")
+DURS=[40]
+def render(S):
+    j=json.load(open(S["dir"]+"/timing.json")); T=j["T"]; dur=T[-1][1]+1.3; DURS[0]=dur; N=int(dur*FPS)
+    out=S["dir"]+"/video.mp4"
+    p=subprocess.Popen(["ffmpeg","-y","-loglevel","error","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}","-r",str(FPS),"-i","-","-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p",out],stdin=subprocess.PIPE)
+    for f in range(N): p.stdin.write(frame(S,T,f/FPS).tobytes())
+    p.stdin.close(); assert p.wait()==0
+    return dur
+SFX={"pop":"sine=frequency=700:duration=0.12","ding":"sine=frequency=1320:duration=0.5","whoosh":"anoisesrc=d=0.35:c=pink","boom":"sine=frequency=70:duration=0.4","rewind":"sine=frequency=500:duration=0.7"}
+def mux(S,dur):
+    j=json.load(open(S["dir"]+"/timing.json")); T=j["T"]; ev=[]
+    for k,ln in enumerate(S["lines"]):
+        kind=ln["s"].partition(":")[0]; ev.append((max(0,T[k][0]-0.1),{"rewind":"rewind","cta":"ding","q":"boom"}.get(kind,"pop" if k%2 else "whoosh")))
+    ins=["-i",S["dir"]+"/voice.wav"]; fl=["[1]aresample=44100,volume=1.0[v]"]; mix=["[v]"]
+    for i,(t0,kd) in enumerate(ev):
+        ins+=["-f","lavfi","-i",SFX[kd]]; vol={"pop":0.10,"ding":0.14,"whoosh":0.05,"boom":0.22,"rewind":0.07}[kd]
+        fl.append(f"[{i+2}]aresample=44100,afade=t=out:st=0.05:d=0.3,volume={vol},adelay={int(t0*1000)}[s{i}]"); mix.append(f"[s{i}]")
+    fl.append("".join(mix)+f"amix={len(mix)}:normalize=0,apad,atrim=0:{dur:.2f},loudnorm=I=-14:TP=-1.5:LRA=11[out]")
+    subprocess.run(["ffmpeg","-y","-loglevel","error","-i",S["dir"]+"/video.mp4"]+ins+["-filter_complex",";".join(fl),"-map","0:v","-map","[out]","-c:v","copy","-c:a","aac","-b:a","160k","-shortest","-movflags","+faststart",S["dir"]+"/final.mp4"],check=True)
+if __name__=="__main__":
+    S=load(sys.argv[1]); m=sys.argv[2]
+    if m=="timing": make_timing(S)
+    elif m=="still":
+        T=json.load(open(S["dir"]+"/timing.json"))["T"]; DURS[0]=T[-1][1]+1.3
+        for x in sys.argv[3:]: frame(S,T,float(x)).save(f"{S['dir']}/still_{x}.jpg",quality=85)
+    elif m=="all":
+        make_timing(S); d=render(S); mux(S,d); print("done",S["slug"])
+    elif m=="render": d=render(S); mux(S,d)
+    elif m=="mux":
+        T=json.load(open(S["dir"]+"/timing.json"))["T"]; mux(S,T[-1][1]+1.3)
