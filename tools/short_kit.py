@@ -172,7 +172,50 @@ def _train(d,s,S):
     for x in (110,200,290): d.ellipse(s(x-28,280,x+28,336),fill=(50,50,60),**o(S,4))
 def _stick(d,s,S):
     d.polygon(s(60,330,90,360,340,90,310,60),fill=(150,100,55),outline=BLK); d.polygon(s(310,60,340,90,375,70,330,30),fill=(120,200,70),outline=BLK)
-ICONS={"cup":_cup,"jar":_jar,"grass":_grass,"pencil":_pencil,"pstraw":_pstraw,"umb":_umb,"umb2":lambda d,s,S:_umb(d,s,S,(60,140,230)),"sun":_sun,"drop":_drop,"elev":_elev,"scissors":_scissors,"bean":_bean,"bar":_bar,"mug":_mug,"goat":_goat,"cherry":_cherry,"cone":_cone,"waffle":_waffle,"glasses":_glasses,"book":_book,"rock":_rock,"clay":_clay,"tower":_tower,"bulb":_bulb,"star":_star,"person":_person,"crown":_crown,"host":_host,"wifi":_wifi,"phone":_phone,"face":_face,"corn":_corn,"popcorn":_popcorn,"ac":_ac,"light":_light,"shades":_shades,"brush":_brush,"watch":_watch,"snow":_snow,"paper":_paper,"train":_train,"stick":_stick}
+def _bottle(d,s,S):
+    d.rounded_rectangle(s(120,120,280,385),radius=36*S,fill=(215,45,40),**o(S)); d.rectangle(s(160,60,240,125),fill=(215,45,40),**o(S)); d.rectangle(s(152,25,248,65),fill=WHITE,**o(S))
+    d.rounded_rectangle(s(140,200,260,310),radius=16*S,fill=(255,244,214),**o(S,3)); d.ellipse(s(172,228,228,284),fill=(235,70,50),**o(S,3))
+def _tomato(d,s,S):
+    d.ellipse(s(50,110,350,370),fill=(232,55,45),**o(S)); d.polygon(s(200,140,130,90,190,100,200,45,215,100,275,90),fill=(70,160,60),outline=BLK); d.ellipse(s(95,165,145,215),fill=(255,150,140))
+def _fish(d,s,S):
+    d.ellipse(s(40,120,300,280),fill=(120,170,215),**o(S)); d.polygon(s(285,200,385,110,370,200,385,290),fill=(120,170,215),outline=BLK); d.ellipse(s(90,160,125,195),fill=WHITE,**o(S,3)); d.ellipse(s(100,170,118,188),fill=BLK); d.arc(s(130,150,210,250),290,70,fill=BLK,width=6*S)
+def _carrot(d,s,S,col=(250,135,30)):
+    for x in (150,200,250): d.ellipse(s(x-28,15,x+28,135),fill=(80,175,60),**o(S))
+    d.polygon(s(120,120,280,120,205,390),fill=col,outline=BLK); d.line(s(120,120,280,120,205,390,120,120),fill=BLK,width=5*S)
+    for y,x in ((175,150),(235,215),(300,185)): d.line(s(x,y,x+40,y+6),fill=BLK,width=5*S)
+def _bubble(d,s,S):
+    d.rounded_rectangle(s(30,60,370,340),radius=24*S,fill=(190,225,250),**o(S))
+    for r in range(3):
+        for c in range(4):
+            x,y=80+c*80,110+r*90; d.ellipse(s(x-33,y-33,x+33,y+33),fill=(235,248,255),outline=(70,120,180),width=4*S); d.arc(s(x-20,y-20,x+10,y+10),180,270,fill=WHITE,width=7*S)
+def _barcode(d,s,S):
+    d.rounded_rectangle(s(30,70,370,330),radius=20*S,fill=WHITE,**o(S)); x=62
+    for w,g in [(10,8),(5,6),(16,8),(5,5),(8,10),(14,6),(5,8),(10,6),(18,8),(5,6),(8,8),(12,6),(6,8),(10,0)]:
+        d.rectangle(s(x,100,x+w,280),fill=BLK); x+=w+g
+def _stairs(d,s,S):
+    for k in range(6): d.rectangle(s(40+k*55,330-k*50,110+k*55,370-k*50),fill=(160,170,190),**o(S,4))
+    d.line(s(40,250,330,0),fill=(230,60,60),width=18*S); d.line(s(330,0,385,0),fill=(230,60,60),width=18*S)
+def _suitcase(d,s,S):
+    d.line(s(150,110,150,30,250,30,250,110),fill=BLK,width=14*S); d.rounded_rectangle(s(80,100,320,345),radius=34*S,fill=(40,150,200),**o(S))
+    for x in (140,200,260): d.line(s(x,130,x,315),fill=(20,100,150),width=12*S)
+    for x in (125,275): d.ellipse(s(x-28,340,x+28,396),fill=(50,50,60),**o(S,4))
+def _keyboard(d,s,S):
+    d.rounded_rectangle(s(15,90,385,310),radius=22*S,fill=(60,66,90),**o(S))
+    for r,row in enumerate(["QWERTY","ASDFGH","ZXCVBN"]):
+        for c,ch in enumerate(row):
+            x,y=34+c*55+r*13,108+r*65; d.rounded_rectangle(s(x,y,x+48,y+52),radius=9*S,fill=WHITE,outline=BLK,width=3*S); d.text(s(x+11,y+8),ch,font=font(32*S),fill=BLK)
+def _balloon(d,s,S):
+    for x,y,c in ((135,150,(235,60,70)),(270,130,(60,140,240)),(200,95,(255,200,40))):
+        d.line(s(x,y+80,200,390),fill=BLK,width=3*S); d.ellipse(s(x-70,y-85,x+70,y+85),fill=c,**o(S)); d.ellipse(s(x-42,y-55,x-14,y-15),fill=WHITE)
+def _chopsticks(d,s,S):
+    for a,b in (((70,20),(195,380)),((330,20),(215,380))):
+        d.line(s(*a,*b),fill=BLK,width=30*S); d.line(s(*a,*b),fill=(190,125,65),width=20*S)
+def _yoyo(d,s,S):
+    d.line(s(200,0,200,170),fill=BLK,width=8*S); d.ellipse(s(70,120,330,380),fill=(230,50,60),**o(S)); d.ellipse(s(125,175,275,325),fill=(255,214,40),**o(S)); d.ellipse(s(175,225,225,275),fill=WHITE,**o(S))
+def _moon(d,s,S):
+    d.ellipse(s(40,40,360,360),fill=(255,236,150),**o(S))
+    for x,y,r in ((130,130,40),(255,170,28),(170,265,52),(285,275,22)): d.ellipse(s(x-r,y-r,x+r,y+r),fill=(225,200,110),**o(S,3))
+ICONS={"moon":_moon,"bottle":_bottle,"tomato":_tomato,"fish":_fish,"carrot":_carrot,"pcarrot":lambda d,s,S:_carrot(d,s,S,(140,70,170)),"bubble":_bubble,"barcode":_barcode,"stairs":_stairs,"suitcase":_suitcase,"keyboard":_keyboard,"balloon":_balloon,"chopsticks":_chopsticks,"yoyo":_yoyo,"cup":_cup,"jar":_jar,"grass":_grass,"pencil":_pencil,"pstraw":_pstraw,"umb":_umb,"umb2":lambda d,s,S:_umb(d,s,S,(60,140,230)),"sun":_sun,"drop":_drop,"elev":_elev,"scissors":_scissors,"bean":_bean,"bar":_bar,"mug":_mug,"goat":_goat,"cherry":_cherry,"cone":_cone,"waffle":_waffle,"glasses":_glasses,"book":_book,"rock":_rock,"clay":_clay,"tower":_tower,"bulb":_bulb,"star":_star,"person":_person,"crown":_crown,"host":_host,"wifi":_wifi,"phone":_phone,"face":_face,"corn":_corn,"popcorn":_popcorn,"ac":_ac,"light":_light,"shades":_shades,"brush":_brush,"watch":_watch,"snow":_snow,"paper":_paper,"train":_train,"stick":_stick}
 _base={}
 def icon(name,look):
     k=(name,look)
